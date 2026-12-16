@@ -19,17 +19,29 @@ In the original run, training accuracy reached about 86% while validation accura
 Use Python 3.11 in a fresh environment. From the repository root on macOS or Linux, run the following commands.
 
 ```bash
-python -m venv .venv
+python3.11 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
 ```
 
-The [face detector](src/haarcascade_frontalface_default.xml) is included. You supply the FER2013 CSV or prepared images and train the expression model locally. No weights are bundled.
+### Run the webcam with pretrained weights
 
-1. Put `fer2013.csv` in the repository root. Each row needs an integer `emotion` and 2,304 space-separated `pixels`.
+The [face detector](src/haarcascade_frontalface_default.xml) is included. Download Atul Balaji’s [original `model.h5` checkpoint](https://drive.google.com/file/d/1FUn0XNOzf-nQV7QjbBPA6-8GLoHNNgv-/view?usp=sharing) and save it in the repository root. The [upstream project](https://github.com/atulapra/Emotion-detection#basic-usage) provides this checkpoint for the webcam demo. This path only requires the weights and a webcam after setup.
+
+```bash
+python src/emotions.py --mode display --weights model.h5
+```
+
+Press **q** in the camera window to exit. For a fresh held-out test score, train new weights using the split below. The historical checkpoint used a different validation split.
+
+### Train and evaluate on FER2013
+
+Download the [FER2013 CSV from Kaggle](https://www.kaggle.com/datasets/deadskull7/fer2013) or get the archive from the [original competition](https://www.kaggle.com/competitions/challenges-in-representation-learning-facial-expression-recognition-challenge/data).
+
+1. Extract `fer2013.csv` into the repository root. The CSV has `emotion` labels, 2,304 space-separated `pixels` per row, and a `Usage` column for the original splits.
 2. Run the converter once. You can skip it if your prepared dataset already has separate training, validation and test folders.
-3. Train the model, evaluate on the held-out test split, then launch the camera demo. Press **q** in its window to exit.
+3. Train the model, score the saved checkpoint on the held-out test split, then launch the camera demo.
 
 ```bash
 python src/dataset_prepare.py
