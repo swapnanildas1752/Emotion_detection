@@ -1,135 +1,141 @@
-import numpy as np
+"""Train a FER2013 expression classifier or display predictions on a webcam."""
 import argparse
-import matplotlib.pyplot as plt
-import cv2
-from tensorflow.keras.models import Sequential
-from tensorflow.keras.layers import Dense, Dropout, Flatten
-from tensorflow.keras.layers import Conv2D
-from tensorflow.keras.optimizers import Adam
-from tensorflow.keras.layers import MaxPooling2D
-from tensorflow.keras.preprocessing.image import ImageDataGenerator
-import os
-os.environ['TF_CPP_MIN_LOG_LEVEL'] = '2'
+from pathlib import Path
 
-# command line argument
-ap = argparse.ArgumentParser()
-ap.add_argument("--mode",help="train/display")
-mode = ap.parse_args().mode
+import numpy as np
 
-# plots accuracy and loss curves
-def plot_model_history(model_history):
-    """
-    Plot Accuracy and Loss curves given the model_history
-    """
-    fig, axs = plt.subplots(1,2,figsize=(15,5))
-    # summarize history for accuracy
-    axs[0].plot(range(1,len(model_history.history['accuracy'])+1),model_history.history['accuracy'])
-    axs[0].plot(range(1,len(model_history.history['val_accuracy'])+1),model_history.history['val_accuracy'])
-    axs[0].set_title('Model Accuracy')
-    axs[0].set_ylabel('Accuracy')
-    axs[0].set_xlabel('Epoch')
-    axs[0].set_xticks(np.arange(1,len(model_history.history['accuracy'])+1),len(model_history.history['accuracy'])/10)
-    axs[0].legend(['train', 'val'], loc='best')
-    # summarize history for loss
-    axs[1].plot(range(1,len(model_history.history['loss'])+1),model_history.history['loss'])
-    axs[1].plot(range(1,len(model_history.history['val_loss'])+1),model_history.history['val_loss'])
-    axs[1].set_title('Model Loss')
-    axs[1].set_ylabel('Loss')
-    axs[1].set_xlabel('Epoch')
-    axs[1].set_xticks(np.arange(1,len(model_history.history['loss'])+1),len(model_history.history['loss'])/10)
-    axs[1].legend(['train', 'val'], loc='best')
-    fig.savefig('plot.png')
-    plt.show()
+if __package__:
+    from .dataset_prepare import LABELS, ROOT
+else:
+    from dataset_prepare import LABELS, ROOT
 
-# Define data generators
-train_dir = 'data/train'
-val_dir = 'data/test'
+CLASSES = sorted(LABELS)
+CASCADE = Path(__file__).with_name("haarcascade_frontalface_default.xml")
+WEIGHTS = ROOT / "model.weights.h5"
 
-num_train = 28709
-num_val = 7178
-batch_size = 64
-num_epoch = 50
 
-train_datagen = ImageDataGenerator(rescale=1./255)
-val_datagen = ImageDataGenerator(rescale=1./255)
+def build_model():
+    from tensorflow import keras
+    from tensorflow.keras import layers
 
-train_generator = train_datagen.flow_from_directory(
-        train_dir,
-        target_size=(48,48),
-        batch_size=batch_size,
-        color_mode="grayscale",
-        class_mode='categorical')
+    return keras.Sequential([
+        keras.Input(shape=(48, 48, 1)),
+        layers.Conv2D(32, 3, activation="relu"),
+        layers.Conv2D(64, 3, activation="relu"),
+        layers.MaxPooling2D(),
+        layers.Dropout(0.25),
+        layers.Conv2D(128, 3, activation="relu"),
+        layers.MaxPooling2D(),
+        layers.Conv2D(128, 3, activation="relu"),
+        layers.MaxPooling2D(),
+        layers.Dropout(0.25),
+        layers.Flatten(),
+        layers.Dense(1024, activation="relu"),
+        layers.Dropout(0.5),
+        layers.Dense(len(CLASSES), activation="softmax"),
+    ])
 
-validation_generator = val_datagen.flow_from_directory(
-        val_dir,
-        target_size=(48,48),
-        batch_size=batch_size,
-        color_mode="grayscale",
-        class_mode='categorical')
 
-# Create the model
-model = Sequential()
+def plot_history(history, output):
+    from matplotlib.figure import Figure
 
-model.add(Conv2D(32, kernel_size=(3, 3), activation='relu', input_shape=(48,48,1)))
-model.add(Conv2D(64, kernel_size=(3, 3), activation='relu'))
-model.add(MaxPooling2D(pool_size=(2, 2)))
-model.add(Dropout(0.25))
+    fig = Figure(figsize=(12, 4), constrained_layout=True)
+    for ax, metric in zip(fig.subplots(1, 2), ("accuracy", "loss")):
+        epochs = range(1, len(history[metric]) + 1)
+        ax.plot(epochs, history[metric], label="Train")
+        ax.plot(epochs, history["val_" + metric], label="Validation")
+        ax.set(xlabel="Epoch", ylabel=metric.capitalize())
+        ax.legend()
+    fig.savefig(output)
 
-model.add(Conv2D(128, kernel_size=(3, 3), activation='relu'))
-model.add(MaxPooling2D(pool_size=(2, 2)))
-model.add(Conv2D(128, kernel_size=(3, 3), activation='relu'))
-model.add(MaxPooling2D(pool_size=(2, 2)))
-model.add(Dropout(0.25))
 
-model.add(Flatten())
-model.add(Dense(1024, activation='relu'))
-model.add(Dropout(0.5))
-model.add(Dense(7, activation='softmax'))
+def train(data, weights, epochs):
+    for group in ("train", "test"):
+        for label in CLASSES:
+            if not (data / group / label).is_dir():
+                raise ValueError(f"Missing {data / group / label}. Run dataset_prepare.py first.")
+    from tensorflow import keras
 
-# If you want to train the same model or try other models, go for this
-if mode == "train":
-    model.compile(loss='categorical_crossentropy',optimizer=Adam(lr=0.0001, decay=1e-6),metrics=['accuracy'])
-    model_info = model.fit_generator(
-            train_generator,
-            steps_per_epoch=num_train // batch_size,
-            epochs=num_epoch,
-            validation_data=validation_generator,
-            validation_steps=num_val // batch_size)
-    plot_model_history(model_info)
-    model.save_weights('model.h5')
+    def images(split):
+        dataset = keras.utils.image_dataset_from_directory(
+            str(data / split), class_names=CLASSES, label_mode="categorical",
+            color_mode="grayscale", image_size=(48, 48), batch_size=64,
+            shuffle=split == "train", seed=42,
+        )
+        return dataset.map(lambda x, y: (x / 255.0, y))
 
-# emotions will be displayed on your face from the webcam feed
-elif mode == "display":
-    model.load_weights('model.h5')
+    model = build_model()
+    schedule = keras.optimizers.schedules.InverseTimeDecay(1e-4, 1, 1e-6)
+    model.compile(loss="categorical_crossentropy",
+                  optimizer=keras.optimizers.Adam(learning_rate=schedule),
+                  metrics=["accuracy"])
+    result = model.fit(images("train"), validation_data=images("test"), epochs=epochs)
+    weights.parent.mkdir(parents=True, exist_ok=True)
+    model.save_weights(str(weights))
+    plot_history(result.history, weights.with_name("plot.png"))
 
-    # prevents openCL usage and unnecessary logging messages
-    cv2.ocl.setUseOpenCL(False)
 
-    # dictionary which assigns each label an emotion (alphabetical order)
-    emotion_dict = {0: "Angry", 1: "Disgusted", 2: "Fearful", 3: "Happy", 4: "Neutral", 5: "Sad", 6: "Surprised"}
+def face_batch(gray):
+    import cv2
+    pixels = cv2.resize(gray, (48, 48)).astype(np.float32) / 255.0
+    return pixels[None, :, :, None]
 
-    # start the webcam feed
-    cap = cv2.VideoCapture(0)
-    while True:
-        # Find haar cascade to draw bounding box around face
-        ret, frame = cap.read()
-        if not ret:
-            break
-        facecasc = cv2.CascadeClassifier('haarcascade_frontalface_default.xml')
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        faces = facecasc.detectMultiScale(gray,scaleFactor=1.3, minNeighbors=5)
 
-        for (x, y, w, h) in faces:
-            cv2.rectangle(frame, (x, y-50), (x+w, y+h+10), (255, 0, 0), 2)
-            roi_gray = gray[y:y + h, x:x + w]
-            cropped_img = np.expand_dims(np.expand_dims(cv2.resize(roi_gray, (48, 48)), -1), 0)
-            prediction = model.predict(cropped_img)
-            maxindex = int(np.argmax(prediction))
-            cv2.putText(frame, emotion_dict[maxindex], (x+20, y-60), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2, cv2.LINE_AA)
+def display(weights, camera):
+    if not weights.is_file():
+        raise FileNotFoundError(f"Missing {weights}. Train first or pass --weights.")
+    import cv2
 
-        cv2.imshow('Video', cv2.resize(frame,(1600,960),interpolation = cv2.INTER_CUBIC))
-        if cv2.waitKey(1) & 0xFF == ord('q'):
-            break
+    detector = cv2.CascadeClassifier(str(CASCADE))
+    if detector.empty():
+        raise OSError(f"Could not load {CASCADE}")
+    model = build_model()
+    model.load_weights(str(weights))
+    cap = cv2.VideoCapture(camera)
+    try:
+        if not cap.isOpened():
+            raise OSError(f"Could not open camera {camera}")
+        while True:
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                raise OSError("Camera stopped returning frames.")
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            for x, y, w, h in detector.detectMultiScale(gray, scaleFactor=1.3, minNeighbors=5):
+                batch = face_batch(gray[y:y + h, x:x + w])
+                prediction = model(batch, training=False)
+                label = CLASSES[int(np.argmax(prediction[0]))].capitalize()
+                cv2.rectangle(frame, (x, y), (x + w, y + h), (255, 0, 0), 2)
+                cv2.putText(frame, label, (x, max(24, y - 6)), cv2.FONT_HERSHEY_SIMPLEX,
+                            0.8, (255, 255, 255), 2, cv2.LINE_AA)
+            cv2.imshow("Expressions", frame)
+            if cv2.waitKey(1) & 0xFF == ord("q"):
+                break
+    finally:
+        cap.release()
+        cv2.destroyAllWindows()
 
-    cap.release()
-    cv2.destroyAllWindows()
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mode", choices=("train", "display"), required=True)
+    parser.add_argument("--data", type=Path, default=ROOT / "data")
+    parser.add_argument("--weights", type=Path)
+    parser.add_argument("--epochs", type=int, default=50)
+    parser.add_argument("--camera", type=int, default=0)
+    args = parser.parse_args()
+    weights = args.weights or WEIGHTS
+    try:
+        if args.mode == "train":
+            if args.epochs < 1 or not weights.name.endswith(".weights.h5"):
+                parser.error("Use positive --epochs and a filename ending in .weights.h5.")
+            train(args.data, weights, args.epochs)
+        else:
+            if args.weights is None and not weights.exists() and (ROOT / "model.h5").exists():
+                weights = ROOT / "model.h5"
+            display(weights, args.camera)
+    except (OSError, ValueError, ImportError) as exc:
+        parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()

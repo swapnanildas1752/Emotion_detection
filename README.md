@@ -1,102 +1,44 @@
-# 🎭 Emotion Detection from Speech
+# Facial expression classification on FER2013
 
-A compact and insightful project exploring **emotion classification** using **audio feature extraction**, **signal processing**, and **machine learning models**. The goal is to identify human emotions (like happy, sad, angry, neutral) from raw speech signals by transforming audio into meaningful vector representations.
+This project trains a convolutional network to classify a 48 × 48 grayscale face crop into seven FER2013 expression categories. The webcam demo uses OpenCV to find faces, then displays the highest-scoring class for each crop. These labels describe visual patterns in the dataset and cannot establish how someone feels.
 
----
+## What the training curves show
 
-## 📌 Features
-- Extraction of **MFCC**, **chroma**, **mel spectrogram**, and other audio descriptors  
-- Preprocessing pipeline for trimming, normalizing, and cleaning audio  
-- Machine learning model training (SVM / Random Forest / MLP)  
-- Evaluation using accuracy, confusion matrix, and performance metrics  
-- Modular Python structure for easy extension  
-- Supports custom datasets
+![Training accuracy keeps rising as validation accuracy levels off near 63 percent](imgs/accuracy.png)
 
----
+In the original run, training accuracy reached about 86% while validation accuracy plateaued near 63%. Validation loss began climbing well before the final epoch. That gap suggests overfitting. The chart records the historical run. Results will vary with new weights.
 
-## 🚀 How It Works
-1. Load audio files  
-2. Extract handcrafted features  
-3. Feed features to ML model  
-4. Predict emotion  
-5. Evaluate results
+## Reproduce the pipeline
 
-The project follows a clean, stepwise pipeline so you can plug in new emotions or switch models effortlessly.
+Use Python 3.11 in a fresh environment. From the repository root on macOS or Linux, run the following commands.
 
----
-
-## 📁 Project Structure
-
-```
-Emotion-Detection/
-│── data/                  # audio files (not included in repo)
-│── features/              # extracted feature numpy files
-│── models/                # saved ML models
-│── src/
-│   ├── extract_features.py
-│   ├── train_model.py
-│   ├── predict.py
-│   └── utils.py
-│── requirements.txt
-│── README.md
-```
-
----
-
-## 🧪 Tech Stack
-- Python  
-- Librosa  
-- NumPy  
-- Scikit-learn  
-- Matplotlib  
-
----
-
-## 🖼️ Output Screenshots
-(Add your output images here once you upload them)
-
-```
-![Feature Visualization](outputs/feature_plot.png)
-![Confusion Matrix](outputs/cm.png)
-```
-
----
-
-## ▶️ Running the Project
-
-### Install dependencies
 ```bash
-pip install -r requirements.txt
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m unittest discover -s tests -v
 ```
 
-### Extract features
+The [face detector](src/haarcascade_frontalface_default.xml) is included. You supply the FER2013 CSV or prepared images and train the expression model locally. No weights are bundled.
+
+1. Put `fer2013.csv` in the repository root. Each row needs an integer `emotion` and 2,304 space-separated `pixels`.
+2. Run the converter once. If you already have prepared images in the layout below, skip this step.
+3. Train the model, then launch the camera demo. Press **q** in its window to exit.
+
 ```bash
-python src/extract_features.py
+python src/dataset_prepare.py
+python src/emotions.py --mode train --epochs 50
+python src/emotions.py --mode display
 ```
 
-### Train model
-```bash
-python src/train_model.py
-```
+The [converter](src/dataset_prepare.py) builds `data/train` and `data/test` with a directory for each class. It reads FER2013 label numbers in dataset order. The [trainer and demo](src/emotions.py) share alphabetical output order — angry, disgusted, fearful, happy, neutral, sad, surprised — and scale pixels to the range 0–1.
 
-### Predict emotion
-```bash
-python src/predict.py --file sample.wav
-```
+To reproduce the original split, `Training` rows go to train and both `PublicTest` and `PrivateTest` go to validation. Without a `Usage` column, the converter assumes the first 28,709 rows are training images. This setup leaves no independent test set. Reserve a separate holdout if you need a final evaluation.
 
----
+## Files and options
 
-## 📈 Results
-- Achieved strong accuracy on multi-class emotion dataset  
-- Robust for real-world speech variations  
-- Model generalizes well to unseen voices  
+- Training saves `model.weights.h5` and `plot.png`. Use `--epochs 1` for a short check.
+- For a different location, pass `--csv` and a fresh `--output` to the converter, then pass that directory as `--data` to training. Existing output directories are preserved.
+- Display mode only needs the detector, trained weights and a camera. Pass `--weights` for a compatible local file or `--camera 1` for another device.
 
----
-
-## 🙌 Contributions
-Feel free to fork the repo, open issues, or submit PRs.
-
----
-
-## 📜 License
-MIT License
+The [MIT license](LICENSE) credits the original author, Atul Balaji.

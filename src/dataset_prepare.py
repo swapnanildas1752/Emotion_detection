@@ -1,104 +1,66 @@
-import numpy as np
-import pandas as pd 
+"""Convert the FER2013 CSV into the class directories used for training."""
+import argparse
+import csv
+from collections import Counter
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
 from PIL import Image
-from tqdm import tqdm
-import os
 
-# convert string to integer
-def atoi(s):
-    n = 0
-    for i in s:
-        n = n*10 + ord(i) - ord("0")
-    return n
+ROOT = Path(__file__).resolve().parents[1]
+# FER2013 label numbers differ from the alphabetical class order in Keras.
+LABELS = ("angry", "disgusted", "fearful", "happy", "sad", "surprised", "neutral")
+SPLITS = {"Training": "train", "PublicTest": "test", "PrivateTest": "test"}
 
-# making folders
-outer_names = ['test','train']
-inner_names = ['angry', 'disgusted', 'fearful', 'happy', 'sad', 'surprised', 'neutral']
-os.makedirs('data', exist_ok=True)
-for outer_name in outer_names:
-    os.makedirs(os.path.join('data',outer_name), exist_ok=True)
-    for inner_name in inner_names:
-        os.makedirs(os.path.join('data',outer_name,inner_name), exist_ok=True)
 
-# to keep count of each category
-angry = 0
-disgusted = 0
-fearful = 0
-happy = 0
-sad = 0
-surprised = 0
-neutral = 0
-angry_test = 0
-disgusted_test = 0
-fearful_test = 0
-happy_test = 0
-sad_test = 0
-surprised_test = 0
-neutral_test = 0
+def prepare(source, destination):
+    """Build a fresh directory, keeping existing data and partial imports separate."""
+    if destination.exists():
+        raise FileExistsError(f"{destination} already exists. Choose a new --output.")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    counts = Counter()
+    with source.open(encoding="utf-8-sig", newline="") as handle, TemporaryDirectory(
+        dir=destination.parent
+    ) as temporary:
+        rows = csv.DictReader(handle)
+        if not {"pixels", "emotion"}.issubset(rows.fieldnames or []):
+            raise ValueError("Expected FER2013 columns emotion and pixels.")
+        data = Path(temporary) / "data"
+        for split in ("train", "test"):
+            for label in LABELS:
+                (data / split / label).mkdir(parents=True)
+        for index, row in enumerate(rows):
+            try:
+                number = int(row["emotion"])
+                if not 0 <= number < len(LABELS):
+                    raise ValueError("emotion must be between 0 and 6")
+                label = LABELS[number]
+                if "Usage" in row:
+                    split = SPLITS[(row["Usage"] or "").strip()]
+                else:
+                    split = "train" if index < 28709 else "test"
+                pixels = bytes(map(int, (row["pixels"] or "").split()))
+                if len(pixels) != 48 * 48:
+                    raise ValueError("expected 2304 grayscale pixels")
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid FER2013 row {rows.line_num}: {exc}") from exc
+            target = data / split / label / f"im{counts[split, label]}.png"
+            Image.frombytes("L", (48, 48), pixels).save(target)
+            counts[split, label] += 1
+        if not counts:
+            raise ValueError("No image rows found.")
+        data.rename(destination)
+    return counts
 
-df = pd.read_csv('./fer2013.csv')
-mat = np.zeros((48,48),dtype=np.uint8)
-print("Saving images...")
 
-# read the csv file line by line
-for i in tqdm(range(len(df))):
-    txt = df['pixels'][i]
-    words = txt.split()
-    
-    # the image size is 48x48
-    for j in range(2304):
-        xind = j // 48
-        yind = j % 48
-        mat[xind][yind] = atoi(words[j])
-
-    img = Image.fromarray(mat)
-
-    # train
-    if i < 28709:
-        if df['emotion'][i] == 0:
-            img.save('train/angry/im'+str(angry)+'.png')
-            angry += 1
-        elif df['emotion'][i] == 1:
-            img.save('train/disgusted/im'+str(disgusted)+'.png')
-            disgusted += 1
-        elif df['emotion'][i] == 2:
-            img.save('train/fearful/im'+str(fearful)+'.png')
-            fearful += 1
-        elif df['emotion'][i] == 3:
-            img.save('train/happy/im'+str(happy)+'.png')
-            happy += 1
-        elif df['emotion'][i] == 4:
-            img.save('train/sad/im'+str(sad)+'.png')
-            sad += 1
-        elif df['emotion'][i] == 5:
-            img.save('train/surprised/im'+str(surprised)+'.png')
-            surprised += 1
-        elif df['emotion'][i] == 6:
-            img.save('train/neutral/im'+str(neutral)+'.png')
-            neutral += 1
-
-    # test
-    else:
-        if df['emotion'][i] == 0:
-            img.save('test/angry/im'+str(angry_test)+'.png')
-            angry_test += 1
-        elif df['emotion'][i] == 1:
-            img.save('test/disgusted/im'+str(disgusted_test)+'.png')
-            disgusted_test += 1
-        elif df['emotion'][i] == 2:
-            img.save('test/fearful/im'+str(fearful_test)+'.png')
-            fearful_test += 1
-        elif df['emotion'][i] == 3:
-            img.save('test/happy/im'+str(happy_test)+'.png')
-            happy_test += 1
-        elif df['emotion'][i] == 4:
-            img.save('test/sad/im'+str(sad_test)+'.png')
-            sad_test += 1
-        elif df['emotion'][i] == 5:
-            img.save('test/surprised/im'+str(surprised_test)+'.png')
-            surprised_test += 1
-        elif df['emotion'][i] == 6:
-            img.save('test/neutral/im'+str(neutral_test)+'.png')
-            neutral_test += 1
-
-print("Done!")
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--csv", type=Path, default=ROOT / "fer2013.csv")
+    parser.add_argument("--output", type=Path, default=ROOT / "data")
+    args = parser.parse_args()
+    try:
+        counts = prepare(args.csv, args.output)
+    except (ValueError, OSError, csv.Error) as exc:
+        parser.error(str(exc))
+    for group in ("train", "test"):
+        print(group, sum(counts[group, label] for label in LABELS))
