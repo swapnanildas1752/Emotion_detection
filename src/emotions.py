@@ -1,6 +1,7 @@
-"""Train a FER2013 expression classifier or display predictions on a webcam."""
+"""Train, evaluate or display predictions from a FER2013 expression classifier."""
 import argparse
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 
@@ -12,6 +13,7 @@ else:
 CLASSES = sorted(LABELS)
 CASCADE = Path(__file__).with_name("haarcascade_frontalface_default.xml")
 WEIGHTS = ROOT / "model.weights.h5"
+IMAGE_EXTENSIONS = {".bmp", ".gif", ".jpeg", ".jpg", ".png"}
 
 
 def build_model():
@@ -49,30 +51,73 @@ def plot_history(history, output):
     fig.savefig(output)
 
 
-def train(data, weights, epochs):
-    for group in ("train", "test"):
-        for label in CLASSES:
-            if not (data / group / label).is_dir():
-                raise ValueError(f"Missing {data / group / label}. Run dataset_prepare.py first.")
+def require_images(data, split):
+    folder = data / split
+    if not folder.is_dir():
+        raise ValueError(
+            f"Missing {folder}. Run dataset_prepare.py with a fresh output directory."
+        )
+    missing = []
+    for label in CLASSES:
+        if not any(
+            image.is_file() and image.suffix.lower() in IMAGE_EXTENSIONS
+            for image in (folder / label).rglob("*")
+        ):
+            missing.append(label)
+    if missing:
+        raise ValueError(f"No supported images in {folder} for: {', '.join(missing)}.")
+
+
+def load_images(data, split):
     from tensorflow import keras
 
-    def images(split):
-        dataset = keras.utils.image_dataset_from_directory(
-            str(data / split), class_names=CLASSES, label_mode="categorical",
-            color_mode="grayscale", image_size=(48, 48), batch_size=64,
-            shuffle=split == "train", seed=42,
-        )
-        return dataset.map(lambda x, y: (x / 255.0, y))
+    dataset = keras.utils.image_dataset_from_directory(
+        str(data / split), class_names=CLASSES, label_mode="categorical",
+        color_mode="grayscale", image_size=(48, 48), batch_size=64,
+        shuffle=split == "train", seed=42,
+    )
+    return dataset.map(lambda x, y: (x / 255.0, y))
+
+
+def train(data, weights, epochs):
+    require_images(data, "train")
+    require_images(data, "validation")
+    from tensorflow import keras
 
     model = build_model()
     schedule = keras.optimizers.schedules.InverseTimeDecay(1e-4, 1, 1e-6)
     model.compile(loss="categorical_crossentropy",
                   optimizer=keras.optimizers.Adam(learning_rate=schedule),
                   metrics=["accuracy"])
-    result = model.fit(images("train"), validation_data=images("test"), epochs=epochs)
     weights.parent.mkdir(parents=True, exist_ok=True)
-    model.save_weights(str(weights))
-    plot_history(result.history, weights.with_name("plot.png"))
+    with TemporaryDirectory(prefix=".fer-training-", dir=weights.parent) as temporary:
+        checkpoint_path = Path(temporary) / weights.name
+        checkpoint = keras.callbacks.ModelCheckpoint(
+            str(checkpoint_path), monitor="val_loss", mode="min",
+            save_best_only=True, save_weights_only=True,
+            initial_value_threshold=float("inf"),
+        )
+        result = model.fit(
+            load_images(data, "train"),
+            validation_data=load_images(data, "validation"),
+            epochs=epochs, callbacks=[checkpoint],
+        )
+        if not checkpoint_path.is_file():
+            raise ValueError("Training did not produce a usable validation checkpoint.")
+        plot = Path(temporary) / "plot.png"
+        plot_history(result.history, plot)
+        checkpoint_path.replace(weights)
+        plot.replace(weights.with_name("plot.png"))
+
+
+def evaluate(data, weights):
+    require_images(data, "test")
+    if not weights.is_file():
+        raise FileNotFoundError(f"Missing {weights}. Train first or pass --weights.")
+    model = build_model()
+    model.load_weights(str(weights))
+    model.compile(loss="categorical_crossentropy", metrics=["accuracy"])
+    return model.evaluate(load_images(data, "test"), return_dict=True, verbose=0)
 
 
 def face_batch(gray):
@@ -117,7 +162,7 @@ def display(weights, camera):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("train", "display"), required=True)
+    parser.add_argument("--mode", choices=("train", "evaluate", "display"), required=True)
     parser.add_argument("--data", type=Path, default=ROOT / "data")
     parser.add_argument("--weights", type=Path)
     parser.add_argument("--epochs", type=int, default=50)
@@ -129,6 +174,10 @@ def main():
             if args.epochs < 1 or not weights.name.endswith(".weights.h5"):
                 parser.error("Use positive --epochs and a filename ending in .weights.h5.")
             train(args.data, weights, args.epochs)
+        elif args.mode == "evaluate":
+            results = evaluate(args.data, weights)
+            print(f"Held-out test loss: {results['loss']:.4f}")
+            print(f"Held-out test accuracy: {results['accuracy']:.2%}")
         else:
             if args.weights is None and not weights.exists() and (ROOT / "model.h5").exists():
                 weights = ROOT / "model.h5"

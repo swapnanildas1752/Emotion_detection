@@ -10,7 +10,9 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 # FER2013 label numbers differ from the alphabetical class order in Keras.
 LABELS = ("angry", "disgusted", "fearful", "happy", "sad", "surprised", "neutral")
-SPLITS = {"Training": "train", "PublicTest": "test", "PrivateTest": "test"}
+SPLITS = {"Training": "train", "PublicTest": "validation", "PrivateTest": "test"}
+TRAIN_ROWS = 28_709
+VALIDATION_ROWS = 3_589
 
 
 def prepare(source, destination):
@@ -25,8 +27,11 @@ def prepare(source, destination):
         rows = csv.DictReader(handle)
         if not {"pixels", "emotion"}.issubset(rows.fieldnames or []):
             raise ValueError("Expected FER2013 columns emotion and pixels.")
+        has_usage = "Usage" in rows.fieldnames
+        test_start = TRAIN_ROWS + VALIDATION_ROWS
+        expected_rows = test_start + VALIDATION_ROWS
         data = Path(temporary) / "data"
-        for split in ("train", "test"):
+        for split in SPLITS.values():
             for label in LABELS:
                 (data / split / label).mkdir(parents=True)
         for index, row in enumerate(rows):
@@ -35,10 +40,16 @@ def prepare(source, destination):
                 if not 0 <= number < len(LABELS):
                     raise ValueError("emotion must be between 0 and 6")
                 label = LABELS[number]
-                if "Usage" in row:
+                if has_usage:
                     split = SPLITS[(row["Usage"] or "").strip()]
+                elif index < TRAIN_ROWS:
+                    split = "train"
+                elif index < test_start:
+                    split = "validation"
+                elif index < expected_rows:
+                    split = "test"
                 else:
-                    split = "train" if index < 28709 else "test"
+                    raise ValueError("nonstandard CSV requires a Usage column")
                 pixels = bytes(map(int, (row["pixels"] or "").split()))
                 if len(pixels) != 48 * 48:
                     raise ValueError("expected 2304 grayscale pixels")
@@ -49,6 +60,11 @@ def prepare(source, destination):
             counts[split, label] += 1
         if not counts:
             raise ValueError("No image rows found.")
+        if not has_usage and sum(counts.values()) != expected_rows:
+            raise ValueError(
+                f"Without Usage, expected {expected_rows:,} rows in original FER2013 order. "
+                "Add the Usage column for a subset or a custom dataset."
+            )
         data.rename(destination)
     return counts
 
@@ -62,5 +78,5 @@ if __name__ == "__main__":
         counts = prepare(args.csv, args.output)
     except (ValueError, OSError, csv.Error) as exc:
         parser.error(str(exc))
-    for group in ("train", "test"):
+    for group in SPLITS.values():
         print(group, sum(counts[group, label] for label in LABELS))
