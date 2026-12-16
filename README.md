@@ -2,6 +2,12 @@
 
 This project trains a convolutional network to classify a 48 × 48 grayscale face crop into seven FER2013 expression categories. The webcam demo uses OpenCV to find faces, then displays the highest-scoring class for each crop. These labels describe visual patterns in the dataset and cannot establish how someone feels.
 
+## Sample output
+
+![OpenCV output with three illustrated faces labeled Neutral, Happy and Surprised](demo/expression-preview.png)
+
+The OpenCV preview above uses drawings, simulated face boxes and a CNN trained on variations of those drawings. The chart below shows the original FER2013 training run.
+
 ## What the training curves show
 
 ![Training accuracy keeps rising as validation accuracy levels off near 63 percent](imgs/accuracy.png)
